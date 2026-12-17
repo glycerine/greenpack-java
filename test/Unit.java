@@ -16,6 +16,18 @@ class Unit {
         throw new AssertionError("expected " + kind);
     }
     static void run() {
+        var maps = Mapcases.codec;
+        var table = maps.zero("Table");
+        var counts = new LinkedHashMap<String, Long>();
+        counts.put("b", 1L);
+        counts.put("a", 2L);
+        table.put("Counts", counts);
+        byte[] unordered = maps.encode("Table", table);
+        expectError("NonCanonical", () -> maps.decodeStrict("Table", unordered));
+        Test.check(
+            maps.decodeStrict("Table", maps.encodeStrict("Table", table)).get("Counts").equals(counts),
+            "strict order");
+
         var c = new Greenpack("A 3 X:X_zid00_u64:u64 S:S_zid01_str:str B:B_zid02_bin:bin");
         var v = c.zero("A");
         Test.check(Arrays.equals(c.encode("A", v), new byte[] {(byte) 128}), "empty");
@@ -38,7 +50,8 @@ class Unit {
         pair.put("A", 256L);
         expectError("encode", () -> Gocompat.codec.encode("Pair", pair));
         var twice = Test.hex.parseHex("82ab535f7a696430315f737472a1ffab535f7a696430315f737472a178");
-        Test.check(Gocompat.codec.decodeLenient("Pair", twice).value().get("S").equals("x"), "overwritten");
+        Test.check(
+            Gocompat.codec.decodeLenient("Pair", twice).value().get("S").equals("x"), "overwritten");
         expectError("Utf8", () -> Gocompat.codec.decodeStrict("Pair", twice));
         twice[twice.length - 1] = (byte) 255;
         expectError("Utf8", () -> Gocompat.codec.decodeLenient("Pair", twice));
@@ -48,7 +61,8 @@ class Unit {
         Test.check(old.decodeStrict("A", msg).isEmpty(), "future");
         for (int lead = 0; lead <= 255; lead++) {
             msg[msg.length - 1] = (byte) lead;
-            boolean accepted = lead < 128 || lead == 128 || lead == 144 || lead == 160 || lead == 194 || lead == 195;
+            boolean accepted =
+                lead < 128 || lead == 128 || lead == 144 || lead == 160 || lead == 194 || lead == 195;
             try {
                 old.decodeStrict("A", msg);
                 Test.check(accepted, "strict accepted " + lead);

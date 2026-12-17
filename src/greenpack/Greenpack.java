@@ -75,6 +75,7 @@ public final class Greenpack {
 
     private Object initial(String t) {
         return switch (t.charAt(0)) {
+            case 'm' -> new LinkedHashMap<>();
             case '@' -> zero(t.substring(1));
             case '[' -> new ArrayList<>();
             case '#' -> new byte[Integer.parseInt(t.substring(1))];
@@ -96,6 +97,7 @@ public final class Greenpack {
                 for (Field f : schema(t).fields) n += cost(f.type);
                 yield Math.max(8, (n + 7) & ~7L);
             }
+            case 'm' -> 8;
             case '#' -> Integer.parseInt(t.substring(1));
             case 'u' -> Integer.parseInt(t.substring(1)) / 8;
             default ->
@@ -110,6 +112,7 @@ public final class Greenpack {
     }
 
     private static boolean empty(String t, Object v) {
+        if (t.startsWith("m")) return ((Map<?,?>)v).isEmpty();
         if (t.startsWith("u"))
             return Long.valueOf(0).equals(v);
         if (t.startsWith("["))
@@ -151,7 +154,76 @@ public final class Greenpack {
     private static int uintWidth(long v) {
         return v < 0 || v > 0xffffffffL ? 8 : v > 65535 ? 4 : v > 255 ? 2 : v > 127 ? 1 : 0;
     }
+    private static int keyBits(String key) {
+        if (key.equals("byte"))
+            return 8;
+        String width = key.substring(key.indexOf("int") + 3);
+        return width.isEmpty() ? 64 : Integer.parseInt(width);
+    }
+    private static int signedWidth(long n) {
+        return n >= -32 && n <= 127 ? 0
+            : n >= -128 && n < 0    ? 1
+            : n == (short) n        ? 2
+            : n == (int) n          ? 4
+                                    : 8;
+    }
+
+    private void writeMap(Writer w, String t, Map<?, ?> m) {
+        int split = t.indexOf(';');
+        String key = t.substring(1, split), elem = t.substring(split + 1);
+        w.header(Header.MAP, m.size());
+        if (key.equals("string") && !w.strict) {
+            for (var item : m.entrySet()) {
+                w.string((String) item.getKey());
+                write(w, elem, item.getValue());
+            }
+        } else if (key.equals("string")) {
+            // Java String order uses UTF-16. Sort the actual UTF-8 payloads.
+            record Item(byte[] bytes, Object value) {}
+            var entries = new ArrayList<Item>(m.size());
+            m.forEach((k, v) -> entries.add(new Item(utf8((String) k), v)));
+            entries.sort((a, b) -> Arrays.compareUnsigned(a.bytes(), b.bytes()));
+            for (var item : entries) {
+                w.header(Header.STR, item.bytes().length);
+                w.writeBytes(item.bytes());
+                write(w, elem, item.value());
+            }
+        } else {
+            boolean signed = key.startsWith("int");
+            int bits = keyBits(key);
+            var entries = m.entrySet();
+            Iterable<? extends Map.Entry<?, ?>> ordered = entries;
+            if (w.strict) {
+                var sorted = new ArrayList<>(entries);
+                sorted.sort((a, b)
+                                -> signed ? Long.compare((Long) a.getKey(), (Long) b.getKey())
+                                          : Long.compareUnsigned((Long) a.getKey(), (Long) b.getKey()));
+                ordered = sorted;
+            }
+            for (var item : ordered) {
+                long n = (Long) item.getKey();
+                if (signed) {
+                    int shift = 64 - bits;
+                    if (n << shift >> shift != n)
+                        throw new IllegalArgumentException(key);
+                    int width = signedWidth(n);
+                    w.write(width == 0 ? (int) n : 208 + Integer.numberOfTrailingZeros(width));
+                    w.be(n, width);
+                } else
+                    write(w, "u" + bits, n);
+                write(w, elem, item.getValue());
+            }
+        }
+    }
+
+    private static byte[] utf8(String v) {
+        if (!UTF_8.newEncoder().canEncode(v))
+            throw new IllegalArgumentException("invalid UTF-16");
+        return v.getBytes(UTF_8);
+    }
+
     private static final class Writer extends ByteArrayOutputStream {
+        boolean strict;
         void be(long n, int width) {
             for (int i = width - 1; i >= 0; i--) write((int) (n >>> (8 * i)));
         }
@@ -166,9 +238,7 @@ public final class Greenpack {
             be(n, width);
         }
         void string(String v) {
-            if (!UTF_8.newEncoder().canEncode(v))
-                throw new IllegalArgumentException("invalid UTF-16");
-            byte[] bytes = v.getBytes(UTF_8);
+            byte[] bytes = utf8(v);
             header(Header.STR, bytes.length);
             writeBytes(bytes);
         }
@@ -180,9 +250,17 @@ public final class Greenpack {
         return w.toByteArray();
     }
 
+    public byte[] encodeStrict(String name, Map<String, Object> value) {
+        Writer w = new Writer();
+        w.strict = true;
+        write(w, "@" + name, value);
+        return w.toByteArray();
+    }
+
     private void write(Writer w, String t, Object value) {
         Objects.requireNonNull(value, t);
         switch (t.charAt(0)) {
+            case 'm' -> writeMap(w,t,(Map<?,?>)value);
             case '@' -> {
                 Schema s = schema(t);
                 Map<?,?> m = (Map<?,?>)value;
@@ -269,11 +347,14 @@ public final class Greenpack {
     private static final String INVALID = new String();
 
     private static boolean hasInvalidString(Object value) {
-        if (value == INVALID) return true;
-        if (value instanceof Map<?, ?> obj) value = obj.values();
+        if (value == INVALID)
+            return true;
+        if (value instanceof Map<?, ?> obj)
+            value = obj.values();
         if (value instanceof Collection<?> items)
             for (Object item : items)
-                if (hasInvalidString(item)) return true;
+                if (hasInvalidString(item))
+                    return true;
         return false;
     }
 
@@ -400,6 +481,73 @@ public final class Greenpack {
             return v;
         }
 
+        long signed(int bits) {
+            int at = pos, lead = peek();
+            pos++;
+            if (lead < 128 || lead >= 224)
+                return (byte) lead;
+            if (lead < 208 || lead > 211)
+                throw new Failure("Type", at);
+            int width = 1 << (lead - 208), shift = 64 - 8 * width;
+            long n = be(width, at) << shift >> shift;
+            canonical(signedWidth(n) == width, at);
+            shift = 64 - bits;
+            if (n << shift >> shift != n)
+                throw new Failure("Overflow", at);
+            return n;
+        }
+
+        Map<Object, Object> map(String t, int depth) {
+            int at = pos;
+            if (depth >= (strict ? 64 : 512))
+                throw new Failure("Depth", at);
+            int split = t.indexOf(';'), n = count(Header.MAP);
+            String key = t.substring(1, split), elem = t.substring(split + 1);
+            boolean str = key.equals("string"), sign = key.startsWith("int");
+            int bits = str ? 0 : keyBits(key);
+            long charge = 16 + (str ? 16 : bits / 8) + cost(elem);
+            if (n > budget / charge)
+                throw new Failure("TooLarge", at);
+            budget -= n * charge;
+            var out = new LinkedHashMap<Object, Object>();
+            long prev = 0;
+            int start = 0, end = 0;
+            for (int i = 0; i < n; i++) {
+                int k = pos;
+                Object id;
+                if (peek() == 192) {
+                    if (strict)
+                        throw new Failure("Nil", k);
+                    pos++;
+                    id = str ? "" : 0L;
+                } else if (str) {
+                    String text = string(false);
+                    if (text == INVALID)
+                        throw new Failure("Utf8", k);
+                    id = text;
+                    if (strict) {
+                        int payload = k + 1 + switch (b[k] & 255) {
+                            case 217 -> 1;
+                            case 218 -> 2;
+                            case 219 -> 4;
+                            default -> 0;
+                        };
+                        canonical(
+                            i == 0 || Arrays.compareUnsigned(b, start, end, b, payload, pos) < 0, k);
+                        start = payload;
+                        end = pos;
+                    }
+                } else {
+                    long v = sign ? signed(bits) : uint(bits);
+                    canonical(i == 0 || (sign ? v > prev : Long.compareUnsigned(v, prev) > 0), k);
+                    prev = v;
+                    id = v;
+                }
+                out.put(id, read(elem, null, depth + 1));
+            }
+            return out;
+        }
+
         @SuppressWarnings("unchecked")
         Object read(String t, Object old, int depth) {
             int at = pos;
@@ -410,6 +558,8 @@ public final class Greenpack {
                 return initial(t);
             }
             switch (t.charAt(0)) {
+                case 'm':
+                    return map(t, depth);
                 case '@':
                     if (old == null)
                         old = new HashMap<String, Object>();
@@ -511,7 +661,7 @@ public final class Greenpack {
                 }
                 if (idx < 0 || s.fields.get(idx).type.equals("skip")) {
                     if (strict)
-                        skipStrict(depth + 1);
+                        skipStrict(depth + 1, key.endsWith("_map"));
                     else
                         skipLenient();
                     continue;
@@ -538,7 +688,53 @@ public final class Greenpack {
                         throw new Failure("Version", pos);
         }
 
-        void skipStrict(int depth) {
+        void skipMap(int depth, boolean ordinary) {
+            int at = pos, n = count(Header.MAP);
+            String prev = null;
+            long last = 0;
+            int family = 0;
+            for (int i = 0; i < n; i++) {
+                int k = pos, lead = peek();
+                if (Header.STR.matches(lead)) {
+                    if (family > 0)
+                        throw new Failure("Type", k);
+                    String text = string(false);
+                    var match = KEY.matcher(text);
+                    if (i == 0 && !ordinary && match.matches() && match.group(1) != null) {
+                        pos = at;
+                        record
+                        (null, null, depth);
+                        return;
+                    }
+                    if (i > 0 && prev == null)
+                        throw new Failure("Type", k);
+                    canonical(
+                        i == 0 || Arrays.compareUnsigned(prev.getBytes(UTF_8), text.getBytes(UTF_8)) < 0,
+                        k);
+                    prev = text;
+                } else {
+                    if (prev != null)
+                        throw new Failure("Type", k);
+                    if (lead == 192)
+                        throw new Failure("Nil", k);
+                    if (lead >= 224 || lead >= 208 && lead <= 211) {
+                        if (family == 2)
+                            throw new Failure("Type", k);
+                        family = 1;
+                    } else if (lead >= 204 && lead <= 207) {
+                        if (family == 1)
+                            throw new Failure("Type", k);
+                        family = 2;
+                    }
+                    long v = family == 1 ? signed(64) : uint(64);
+                    canonical(i == 0 || (family == 1 ? v > last : Long.compareUnsigned(v, last) > 0), k);
+                    last = v;
+                }
+                skipStrict(depth + 1, false);
+            }
+        }
+
+        void skipStrict(int depth, boolean ordinary) {
             if (depth >= 64)
                 throw new Failure("Depth", pos);
             int lead = peek();
@@ -550,27 +746,26 @@ public final class Greenpack {
                 int n = count(Header.BIN);
                 pos += n;
             } else if (Header.MAP.matches(lead))
-                record
-            (null, null, depth);
+                skipMap(depth, ordinary);
             else if (Header.ARRAY.matches(lead)) {
                 int n = count(Header.ARRAY);
-                for (int i = 0; i < n; i++) skipStrict(depth + 1);
-            }
-            else switch (lead) {
-                case 192 -> throw new Failure("Nil", pos);
-                case 193 -> throw new Failure("InvalidPrefix", pos);
-                case 194, 195 -> pos++;
-                case 199 -> {
-                    if (b.length - pos >= 3 && b[pos + 1] == 12 && b[pos + 2] == 5)
-                        time();
-                    else if (b.length - pos >= 3 && b[pos + 1] == 9 && b[pos + 2] == 7)
-                        duration();
-                    else
-                        throw new Failure("Ext", pos);
+                for (int i = 0; i < n; i++) skipStrict(depth + 1, false);
+            } else
+                switch (lead) {
+                    case 192 -> throw new Failure("Nil", pos);
+                    case 193 -> throw new Failure("InvalidPrefix", pos);
+                    case 194, 195 -> pos++;
+                    case 199 -> {
+                        if (b.length - pos >= 3 && b[pos + 1] == 12 && b[pos + 2] == 5)
+                            time();
+                        else if (b.length - pos >= 3 && b[pos + 1] == 9 && b[pos + 2] == 7)
+                            duration();
+                        else
+                            throw new Failure("Ext", pos);
+                    }
+                    case 200, 201, 212, 213, 214, 215, 216 -> throw new Failure("Ext", pos);
+                    default -> throw new Failure("Type", pos);
                 }
-                case 200, 201, 212, 213, 214, 215, 216 -> throw new Failure("Ext", pos);
-                default -> throw new Failure("Type", pos);
-            }
         }
         void skipLenient() {
             long pending = 1;

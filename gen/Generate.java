@@ -233,6 +233,15 @@ public final class Generate {
         if (depth > 32 || t.isEmpty())
             throw error("invalid or recursive type");
         String text = String.join("", t);
+        if (t.size() >= 5 && t.get(0).equals("map") && t.get(1).equals("[") && t.get(3).equals("]")) {
+            String key = t.get(2);
+            if (!key.matches("string|byte|u?int(8|16|32|64)?"))
+                throw error("unsupported map key " + key);
+            Wire value = resolve(t.subList(4, t.size()), depth + 1);
+            if (value.type.equals("skip"))
+                throw error("unsupported map value");
+            return new Wire("m" + key + ";" + value.type, "map");
+        }
         String simple = TYPES.get(text);
         if (simple != null) {
             String[] parts = simple.split(":");

@@ -10,7 +10,7 @@ generate() {
     esac
 }
 lang=$1
-for name in Gocompat Deleg3; do
+for name in Gocompat Deleg3 Mapcases; do
     package=$(printf %s "$name" | tr A-Z a-z)
     generate "$name" "test/schemas/$package/types.go" >"$tmp/out"
     cmp "$tmp/out" "test/$name.$lang"
@@ -77,7 +77,7 @@ reject() {
 reject 'Child Item' 'recursive value'
 reject 'X int32' 'unsupported'
 reject 'X *uint8' 'unsupported'
-reject 'X map[string]uint8' 'unsupported'
+reject 'X map[bool]uint8' 'unsupported'
 reject 'X []uint8' 'unsupported'
 reject 'X bool `zid:"1"`' 'start at 0'
 reject 'X bool `msg:"a b"`' 'invalid wire key'

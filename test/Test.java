@@ -11,7 +11,7 @@ public class Test {
     static void vector(String line) {
         String[] parts = line.split("\\|");
         String[] row = parts[0].split(" ", 3);
-        var codec = row[0].startsWith("gocompat.") ? Gocompat.codec : Deleg3.codec;
+        var codec = row[0].startsWith("mapcases.") ? Mapcases.codec : row[0].startsWith("gocompat.") ? Gocompat.codec : Deleg3.codec;
         String name = row[0].split("\\.")[1];
         byte[] input = hex.parseHex(row[1]);
         String want = row.length == 2 ? "ok 0 " + row[1] : row[2];
@@ -19,13 +19,13 @@ public class Test {
         try {
             var result = codec.decodeLenient(name, input);
             got = "ok " + (input.length - result.consumed()) + " "
-                + hex.formatHex(codec.encode(name, result.value()));
+                + hex.formatHex(codec.encodeStrict(name, result.value()));
         } catch (Greenpack.Failure e) {
             got = e.kind.equals("Utf8") ? "utf8" : "err";
         }
         check(want.equals(got), name + " lenient wanted " + want + " got " + got);
         try {
-            byte[] re = codec.encode(name, codec.decodeStrict(name, input));
+            byte[] re = codec.encodeStrict(name, codec.decodeStrict(name, input));
             got = Arrays.equals(input, re) ? "ok =" : "ok " + hex.formatHex(re);
         } catch (Greenpack.Failure e) {
             got = "err " + e.kind + " " + e.offset;
