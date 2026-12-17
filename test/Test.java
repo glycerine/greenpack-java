@@ -44,7 +44,7 @@ public class Test {
                 throw new AssertionError("row " + n, e);
             }
         }
-        check(n == 32034, "incomplete vectors");
+        check(n == (args.length == 0 ? 32034 : Integer.parseInt(args[0])), "incomplete vectors");
         System.out.println(n + " inputs passed both modes");
     }
 }

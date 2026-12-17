@@ -37,19 +37,29 @@ class Unit {
         var pair = Gocompat.codec.zero("Pair");
         pair.put("A", 256L);
         expectError("encode", () -> Gocompat.codec.encode("Pair", pair));
+        var twice = Test.hex.parseHex("82ab535f7a696430315f737472a1ffab535f7a696430315f737472a178");
+        Test.check(Gocompat.codec.decodeLenient("Pair", twice).value().get("S").equals("x"), "overwritten");
+        expectError("Utf8", () -> Gocompat.codec.decodeStrict("Pair", twice));
+        twice[twice.length - 1] = (byte) 255;
+        expectError("Utf8", () -> Gocompat.codec.decodeLenient("Pair", twice));
         var later = new Greenpack("A 1 X:X_zid00_u64:u64");
         var old = new Greenpack("A 0");
         byte[] msg = later.encode("A", Map.of("X", 42L));
         Test.check(old.decodeStrict("A", msg).isEmpty(), "future");
         for (int lead = 0; lead <= 255; lead++) {
             msg[msg.length - 1] = (byte) lead;
+            boolean accepted = lead < 128 || lead == 128 || lead == 144 || lead == 160 || lead == 194 || lead == 195;
             try {
                 old.decodeStrict("A", msg);
+                Test.check(accepted, "strict accepted " + lead);
             } catch (Greenpack.Failure expected) {
+                Test.check(!accepted, "strict rejected " + lead);
             }
             try {
                 old.decodeLenient("A", msg);
+                Test.check(accepted || lead == 192 || lead >= 224, "lenient accepted " + lead);
             } catch (Greenpack.Failure expected) {
+                Test.check(!accepted && lead != 192 && lead < 224, "lenient rejected " + lead);
             }
         }
         byte[] deep = Arrays.copyOf(msg, msg.length + 10000);

@@ -260,9 +260,21 @@ public final class Greenpack {
         Reader r = new Reader(bytes, false);
         var value = new HashMap<String, Object>();
         r.record(schema("@" + name), value, 0);
-        if (r.badString >= 0)
+        if (r.badString >= 0 && hasInvalidString(value))
             throw new Failure("Utf8", r.badString);
         return new Decoded(value, r.pos);
+    }
+
+    // Check after decoding because later fields can replace malformed text.
+    private static final String INVALID = new String();
+
+    private static boolean hasInvalidString(Object value) {
+        if (value == INVALID) return true;
+        if (value instanceof Map<?, ?> obj) value = obj.values();
+        if (value instanceof Collection<?> items)
+            for (Object item : items)
+                if (hasInvalidString(item)) return true;
+        return false;
     }
 
     private static final Pattern KEY =
@@ -340,7 +352,7 @@ public final class Greenpack {
                     throw new Failure("Utf8", at);
                 if (badString < 0)
                     badString = at;
-                return "";
+                return INVALID;
             }
         }
         Time time() {

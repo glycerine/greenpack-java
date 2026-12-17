@@ -8,6 +8,7 @@ be added over time without breaking old readers.
 ## Java 17+
 
 Generate a schema with `node gen/generate.js Wire wire.go >Wire.java`.
+Use a qualified name such as `example.Wire` to emit a package declaration.
 Compile it alongside `src/greenpack/Greenpack.java`. The runtime uses
 only the JDK. Given a Hello struct with an exported string field Name,
 use the generated codec as follows.
@@ -39,12 +40,18 @@ Strict decoding checks canonical forms, field order, Critical at zid 0,
 unknown values and full consumption. Unknown fields are discarded, so
 re-encoding with an older schema can lose fields. Lenient decoding accepts
 one object and reports bytes consumed. Both modes reject malformed UTF-8
-string values. Lenient mode also limits nesting and slice allocation.
+string values in the final record. Lenient mode also limits nesting and slice allocation.
 
-Run `make test` with gzip installed. The tests include 32,034 inputs from
+Run `make test` with Node.js and gzip installed. The tests include 32,034 inputs from
 greenpack-rs/test_vectors/greenpack (Go, Rust and JavaScript), checking
 bytes, lenient results and strict error kinds and offsets. To refresh
 the combined fixture from a sibling checkout run
 `sh test/vectors.sh | gzip -n >test/vectors.gz`. The generated test schemas
 come from greenpack-js/_schemas/{gocompat,deleg3} with class names
 Gocompat and Deleg3.
+
+With all five repositories checked out as siblings, run
+`bash ../greenpack-rs/compat/all-languages.sh` for the cross-language
+suite. It regenerates Go reference data, checks the bundled fixtures,
+runs each compatibility suite and compares a second seeded corpus.
+This additionally requires Go, Cargo, Java 17+ and Swift 5.3+.
