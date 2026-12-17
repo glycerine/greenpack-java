@@ -1,5 +1,5 @@
 .PHONY: test
 test:
-	env node test/generate.mjs java
-	javac --release 17 -Xlint:all -d build src/greenpack/*.java test/*.java
+	javac --release 17 -Xlint:all -d build gen/Generate.java src/greenpack/*.java test/*.java
+	sh test/generate.sh java
 	gzip -dc test/vectors.gz | java -cp build Test
