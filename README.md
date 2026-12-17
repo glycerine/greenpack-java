@@ -78,3 +78,8 @@ suite. It regenerates Go reference data, checks the bundled fixtures,
 runs each compatibility suite and compares a second seeded corpus.
 The five-language suite requires Go, Cargo, Java 17+, Swift 5.3+ and
 Node.js for the JavaScript implementation only.
+
+----------
+Copyright (C) 2026 Jason E. Aten, Ph.D.
+
+License: MIT (see the LICENSE file).
